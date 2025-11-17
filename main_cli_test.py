@@ -1,9 +1,13 @@
 import os
+from dotenv import load_dotenv
 from openai import OpenAI
+
+load_dotenv()
 
 MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "https://c9c2e2967d13.ngrok-free.app")
 MCP_PATH = os.getenv("MCP_PATH", "/mcp")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5")
+
 
 def ask_forecast(
     place: str = "Copenhagen, DK",
@@ -36,6 +40,7 @@ def ask_forecast(
 
     print(resp.output_text)
     return resp
+
 
 if __name__ == "__main__":
     ask_forecast()

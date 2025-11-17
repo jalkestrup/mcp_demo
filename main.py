@@ -1,21 +1,26 @@
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Optional
 from pydantic import Field
 import httpx
 from fastmcp import FastMCP
+from langfuse import observe
+from otel_utils import with_otel_context_from_meta
 
 mcp = FastMCP(name="Weather Server", stateless_http=True)
+
 
 def _clean_place(s: str) -> str:
     s = re.sub(r"\s+", " ", (s or "")).strip()
     s = re.sub(r"[,\s]+$", "", s)
     return s
 
+
 def _parse_latlon(s: str):
     m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)\s*$", s)
     if m:
         return float(m.group(1)), float(m.group(2))
     return None
+
 
 async def _geocode(place: str, lang: str = "en") -> dict:
     """
@@ -42,7 +47,9 @@ async def _geocode(place: str, lang: str = "en") -> dict:
     candidates.append(cleaned)
     if "," in cleaned:
         candidates.append(cleaned.split(",")[0].strip())  # before the first comma
-    candidates.append(re.sub(r"[^\w\s\-']", " ", cleaned).strip())  # stripped punctuation
+    candidates.append(
+        re.sub(r"[^\w\s\-']", " ", cleaned).strip()
+    )  # stripped punctuation
 
     tried = []
     async with httpx.AsyncClient(timeout=10) as client:
@@ -66,11 +73,18 @@ async def _geocode(place: str, lang: str = "en") -> dict:
     description="Get a daily weather forecast (1–16 days) for a place using Open-Meteo.",
     annotations={"readOnlyHint": True, "idempotentHint": True},
 )
+@with_otel_context_from_meta
+@observe(name="get_weather_forecast", as_type="tool")
 async def get_weather_forecast(
-    place: Annotated[str, "City/place or 'lat,lon', e.g. 'Copenhagen, DK' or '55.676,12.568'"],
+    place: Annotated[
+        str, "City/place or 'lat,lon', e.g. 'Copenhagen, DK' or '55.676,12.568'"
+    ],
     days: Annotated[int, Field(ge=1, le=16, description="Forecast days (1–16)")] = 3,
     units: Annotated[Literal["C", "F"], Field(description="Temperature units")] = "C",
-    lang: Annotated[str, Field(min_length=2, max_length=5, description="Language code")] = "en",
+    lang: Annotated[
+        str, Field(min_length=2, max_length=5, description="Language code")
+    ] = "en",
+    _meta: Optional[dict] = None,
 ) -> dict:
     """
     Return daily max/min temp, precipitation sum, and WMO weather code.
@@ -97,13 +111,15 @@ async def get_weather_forecast(
     times = data["daily"]["time"]
     daily = []
     for i in range(len(times)):
-        daily.append({
-            "date": times[i],
-            "t_max": data["daily"]["temperature_2m_max"][i],
-            "t_min": data["daily"]["temperature_2m_min"][i],
-            "precipitation_sum": data["daily"]["precipitation_sum"][i],
-            "weathercode": data["daily"]["weathercode"][i],
-        })
+        daily.append(
+            {
+                "date": times[i],
+                "t_max": data["daily"]["temperature_2m_max"][i],
+                "t_min": data["daily"]["temperature_2m_min"][i],
+                "precipitation_sum": data["daily"]["precipitation_sum"][i],
+                "weathercode": data["daily"]["weathercode"][i],
+            }
+        )
 
     return {
         "query": place,
